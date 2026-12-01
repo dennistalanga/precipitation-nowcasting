@@ -153,20 +153,43 @@ To locate the highest-performing weight configurations, the framework runs autom
 
 ---
 
-## 📊 Deep Learning Performance Leaderboard
+## 📊 Experimental Benchmarks & Ablation Study
 
-The framework benchmarks multiple spatial and spatiotemporal architectures against a deterministic Baseline CNN, tracking operational degradation profiles over consecutive future forecasting time steps (T+5 to T+30 minutes).
+Experiments follow a sequential, controlled progression on identical stratified out-of-sample splits (T+5 to T+30 min horizons):
+1. **Stage 1 (Objective Ablation):** Isolate loss functions on the fixed `Baseline CNN` architecture to mitigate spatial blurring.
+2. **Stage 2 (Architecture Benchmark):** Train spatiotemporal architectures using the winning objective from Stage 1.
+3. **Stage 3 (Multi-Task Extension):** Extend the winning architecture with auxiliary binary exceedance segmentation heads.
 
-### 🏆 Quantitative Meteorological Performance (Out-of-Sample Test)
+> **Evaluation Protocol:** `Test MAE` and `Test RMSE` represent overall pixel-weighted averages across the full 30-minute horizon (`T+5` to `T+30 min`). Categorical and structural metrics (`SAL S`, `HSS`, `CSI`, `FSS`) are reported at the **final forecast horizon (`T+30 min` / Step 6)** at the **`Heavy Rain` (`≥ 10.0 mm/h`)** threshold (and `15×15` kernel scale for FSS), where spatial blurring and convective core decay are most critical.
 
-| Model Architecture | Test MAE | Test RMSE | Test MSE | HSS (Thresh: 0.5) | CSI (Thresh: 0.5) | FSS (Scale: 10km) |
+### Stage 1: Loss Function Ablation (`Baseline CNN`)
+
+| Loss Objective | Test MAE | Test RMSE | SAL ($S$) | HSS | CSI | FSS |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Baseline CNN (Encoder-Decoder)** | 0.2875 | 1.686 | 0.0006816 | *0.421* | *0.389* | *0.512* |
-| **U-Net (Skip Connections)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **ConvLSTM (Explicit Temporal)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **Vision Transformer (ViT)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Masked MSE *(Baseline)*** | 0.2875 | 1.687 | *1.159* | *0.067* | *0.035* | *0.589* |
+| **Masked Huber Loss** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Masked MSE + Differentiable SAL ($S$)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Learnable Multi-Loss** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
 
-> 📊 **Verification Deep Dive:** For the exact mathematical formulations of threshold diagnostics (POD, FAR, SEDS, SAL) and evaluation scripts, see the [Verification Analysis Notebook](notebooks/04_verification_analysis.ipynb).
+> 📊 **Verification Deep Dive:** For the mathematical formulations of threshold diagnostics (`POD`, `FAR`, `SEDS`, `SAL`), spatial MAE footprints, and interactive analysis, see the [Verification Analysis Notebook](notebooks/04_verification_analysis.ipynb).
+
+### Stage 2: Spatiotemporal Architecture Benchmark *(Using Winning Loss)*
+
+| Model Architecture | Parameters | Test MAE | Test RMSE | SAL ($S$) | HSS | CSI | FSS |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Baseline CNN (Encoder-Decoder)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **ConvLSTM U-Net (Bottleneck Recurrence)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **3D-Conv ViT (Skip + PixelShuffle)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Spatiotemporal GNN *(Exploratory)*** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+
+### Stage 3: Multi-Task Regression & Exceedance Segmentation *(Winning Architecture)*
+
+| Model Variant | Test MAE | Test RMSE | Heavy Rain CSI | Extreme Rain CSI | FSS |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Single-Task Regression *(Stage 2 Winner)*** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Multi-Task (Regression + Exceedance Heads)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+
+
 
 ---
 
