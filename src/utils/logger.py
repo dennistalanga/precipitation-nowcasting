@@ -5,30 +5,35 @@ from pathlib import Path
 
 def get_logger(name: str, log_dir: str, log_file: str):
 
-    log_dir = Path("output/logs") / log_dir
-    log_dir.mkdir(parents=True, exist_ok=True)
-
-    log_path = log_dir / log_file
-
     logger = logging.getLogger(name)
     logger.setLevel(logging.INFO)
 
-    # Avoid duplicate handlers
+    # Short-circuit early to avoid duplicate handers if already initialized
     if logger.handlers:
         return logger
 
-    formatter = logging.Formatter(
-        "%(asctime)s | %(levelname)s | %(message)s"
-    )
+    formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
 
-    file_handler = logging.FileHandler(log_path)
-    file_handler.setFormatter(formatter)
-
+    # Set up the Stream Handler for clean terminal stdout tracking
     console_handler = logging.StreamHandler()
     console_handler.setFormatter(formatter)
-
-    logger.addHandler(file_handler)
     logger.addHandler(console_handler)
+
+    # Add the file handler only if a filename is explicitly provided
+    if log_file:
+        if log_dir:
+            # If an explicit path is provided, use it directly
+            target_log_dir = Path(log_dir)
+        else:
+            # Fallback path strategy for offline scripts (preprocess, stratify)
+            target_log_dir = Path("output/logs") / name
+
+        target_log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = target_log_dir / log_file
+
+        file_handler = logging.FileHandler(log_path)
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
 
     return logger
 

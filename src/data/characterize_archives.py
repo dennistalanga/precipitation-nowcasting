@@ -182,7 +182,7 @@ def main():
     clip_val = preprocessing_metadata["clip_value"]
 
     # Logger Setup
-    logger = get_logger(name="characterize", log_dir="stratify", log_file=f"{strat_name}.log")
+    logger = get_logger(name="stratify", log_dir=None, log_file=f"{strat_name}.log")
     logger.info("=" * 60)
     logger.info("Archive Characterization started via Infrastructure Config Workflow")
     logger.info("=" * 60)
