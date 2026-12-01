@@ -22,6 +22,7 @@ services:
       --port 5000 
       --backend-store-uri sqlite:////workspace/mlruns/mlflow.db
       --artifacts-destination file:///workspace/mlruns/artifacts
+      --allowed-hosts "localhost:*,127.0.0.1:*,mlflow:*,mlflow_server:*"
     restart: unless-stopped
 
   # Service B: Stateless FastAPI Nowcasting Microservice
@@ -34,11 +35,10 @@ services:
       - "8000:8000"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MODEL_URI=models:/precipitation-nowcaster@production
     volumes:
       # Mounts local source code changes dynamically for live-reloading during development
       - .:/workspace
-      # Shared mount ensuring the API has direct local filesystem access to registered models
-      - ./mlruns:/workspace/mlruns
     depends_on:
       - mlflow
     restart: unless-stopped

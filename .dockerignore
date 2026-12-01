@@ -22,3 +22,6 @@ venv/
 .idea/
 *.md
 .DS_Store
+
+# Exclude local todo lists
+todo.txt

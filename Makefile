@@ -52,5 +52,7 @@ docker-build:
 docker-run:
 	docker run -p 8000:8000 -v $(PWD)/output:/workspace/output precipitation-nowcasting:latest
 
+# Clear out caches and local workspaces
 clean:
 	rm -rf src/__pycache__ src/*/__pycache__ src/*/*/__pycache__ deployment/__pycache__
+	rm -rf output/models/* output/evaluation/* output/tuning/* output/logs/* output/notebook_cache/*
