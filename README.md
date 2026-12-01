@@ -153,16 +153,16 @@ To locate the highest-performing weight configurations, the framework runs autom
 
 ---
 
-## 📊 Experimental Benchmarks & Ablation Study
+## 📊 Experimental Benchmarks & Comparison Study
 
 Experiments follow a sequential, controlled progression on identical stratified out-of-sample splits (T+5 to T+30 min horizons):
-1. **Stage 1 (Objective Ablation):** Isolate loss functions on the fixed `Baseline CNN` architecture to mitigate spatial blurring.
+1. **Stage 1 (Objective Comparison):** Isolate loss functions on the fixed `Baseline CNN` architecture to mitigate spatial blurring.
 2. **Stage 2 (Architecture Benchmark):** Train spatiotemporal architectures using the winning objective from Stage 1.
 3. **Stage 3 (Multi-Task Extension):** Extend the winning architecture with auxiliary binary exceedance segmentation heads.
 
 > **Evaluation Protocol:** `Test MAE` and `Test RMSE` represent overall pixel-weighted averages across the full 30-minute horizon (`T+5` to `T+30 min`). Categorical and structural metrics (`SAL S`, `HSS`, `CSI`, `FSS`) are reported at the **final forecast horizon (`T+30 min` / Step 6)** at the **`Heavy Rain` (`≥ 10.0 mm/h`)** threshold (and `15×15` kernel scale for FSS), where spatial blurring and convective core decay are most critical.
 
-### Stage 1: Loss Function Ablation (`Baseline CNN`)
+### Stage 1: Loss Function Analysis (`Baseline CNN`)
 
 | Loss Objective | Test MAE | Test RMSE | SAL ($S$) | HSS | CSI | FSS |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
