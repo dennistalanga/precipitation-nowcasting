@@ -18,7 +18,7 @@ from torch.utils.data import DataLoader
 
 from src.data.dataset import RadarDataset
 from src.training.validate import evaluate_train, evaluate_val
-from src.evaluation.losses import MaskedMSELoss
+from src.evaluation.losses import get_loss
 from src.evaluation.metrics import masked_mae, masked_rmse
 from src.models.factory import get_model
 from src.utils.config import load_training_environment
@@ -82,7 +82,7 @@ def save_experiment_info(
     discarded_train_sequences, discarded_val_sequences, num_train_samples, num_val_samples,
     num_train_batches, num_val_batches, num_parameters, best_epoch, best_metrics,
     device, dataset_time_seconds, train_time_seconds, total_time_seconds, history,
-    optimizer, scheduler, peak_vram_gb, run_id, experiment_id
+    optimizer, scheduler, loss_name, peak_vram_gb, run_id, experiment_id
 ):  
     pytorch_version = torch.__version__
     hardware_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
@@ -126,7 +126,7 @@ def save_experiment_info(
             "sequence_length": config["dataset"]["sequence_length"],
             "predict_steps": config["dataset"]["predict_steps"],
             "optimizer": optimizer.__class__.__name__,
-            "loss_function": "MaskedMSELoss",
+            "loss_function": str(loss_name),
             "scheduler": {
                 "type": scheduler.__class__.__name__,
                 "mode": scheduler.mode,
@@ -354,8 +354,15 @@ def main():
     train_name = params["train_name"]
     preprocessing_metadata = params["preprocessing_metadata"]
 
+    sequence_length = config["dataset"]["sequence_length"]
+    predict_steps = config["dataset"]["predict_steps"]
+    base_channels = config["model"]["base_channels"]
+    model_architecture = config["model"]["architecture"]
+    input_channels = config["dataset"]["input_channels"]
+    num_groups = config["model"]["num_groups"]
+
     # Logger Setup
-    logger = get_logger(name="train", log_dir="train", log_file=f"{train_name}.log")
+    logger = get_logger(name="train", log_dir=None, log_file=f"{train_name}.log")
     # Strictly prevent MLflow's root logger from intercepting and duplicating console lines
     logger.propagate = False
 
@@ -374,27 +381,20 @@ def main():
     hpo_parent_id = config.get("runtime", {}).get("hpo_parent_run_id", None)
     is_nested_trial = True if hpo_parent_id else False
 
-    # Track completion status to handle conditional workspace deletion
-    run_concluded_successfully = False
+    # Use standard fluent initialization for a standalone run
+    if not is_nested_trial:
+        # Initialize mlflow tracking server URI endpoint
+        mlflow.set_tracking_uri("http://localhost:5000")
+        mlflow.set_experiment(config.get("mlflow", {}).get("experiment_name", "precipitation-nowcasting"))
+        mlflow_context = mlflow.start_run(run_name=train_name)
+    else:
+        # Explicitly open the parent run context by its exact UUID hash string
+        # inside the child process first, then instantly declare a nested block
+        mlflow_context = mlflow.start_run(run_id=hpo_parent_id)
 
     try:
-        # If this is a standalone baseline, we use standard fluent initialization
-        if not is_nested_trial:
-            mlflow.set_tracking_uri("http://localhost:5000")
-            mlflow.set_experiment(config.get("mlflow", {}).get("experiment_name", "precipitation-nowcasting"))
-            
-            # Start a normal root-level training tracking session
-            mlflow_context = mlflow.start_run(run_name=train_name)
-        else:
-            # INDUSTRY STANDARD FOR SUBPROCESSES:
-            # We explicitly open the parent run context by its exact UUID hash string
-            # inside the child process first, then instantly declare a nested block
-            mlflow_context = mlflow.start_run(run_id=hpo_parent_id)
-
         # Open the resolved context framework
         with mlflow_context:
-            # If it's a nested trial, we enter the second layer to anchor it as a child node
-            # If it's a standalone run, this secondary block is skipped cleanly
             child_context = mlflow.start_run(run_name=train_name, nested=True) if is_nested_trial else contextlib.nullcontext()
             
             with child_context as child_run:
@@ -408,7 +408,15 @@ def main():
                 config["runtime"] = {"mlflow_run_id": active_run_id}
                 print_configuration(config=config, logger=logger)
 
-                # Datasets
+                # Log System Lineage Tags
+                mlflow.set_tags({
+                    "mlflow.source.name": "src/training/train.py",
+                    "mlflow.source.type": "LOCAL",
+                    "pipeline_stage": "Hyperparameter_Optimization" if is_nested_trial else "Model_Training",
+                    "model_status": "HPO_Trial" if is_nested_trial else "Candidate"
+                })
+
+                # Dataset Creation
                 logger.info("Creating datasets...")
                 dataset_start_time = time.time()
 
@@ -428,7 +436,29 @@ def main():
                 dataset_time_seconds = time.time() - dataset_start_time
                 logger.info(f"Total dataset creation time: {dataset_time_seconds / 60:.2f} minutes")
 
-                # DataLoaders
+                # Log Dataset Lineage Metadata
+                try:
+                    # Profile the active training data configuration
+                    train_profile = build_mlflow_dataset_profile(
+                        radar_dataset=train_dataset, 
+                        context_name="train", 
+                        config=config
+                    )
+                    mlflow.log_input(train_profile, context="training")
+                    
+                    # Profile the active validation data configuration
+                    val_profile = build_mlflow_dataset_profile(
+                        radar_dataset=val_dataset, 
+                        context_name="val", 
+                        config=config
+                    )
+                    mlflow.log_input(val_profile, context="validation")
+                    
+                    logger.info("🎯 Successfully secured offline preprocessed dataset profiles in MLflow.")
+                except Exception as data_err:
+                    logger.warning(f"⚠️ Metadata dataset lineage logging dropped: {data_err}")
+
+                # DataLoader Setup
                 logger.info("Creating DataLoaders...")
                 num_workers = config["dataset"]["num_workers"]
                 use_cuda = torch.cuda.is_available()
@@ -461,50 +491,19 @@ def main():
                 logger.info(f"Train batches: {num_train_batches}")
                 logger.info(f"Validation batches: {num_val_batches}")
 
-                # ─── LOG FLAT PARAMETERS & SOURCE ARRAYS LINEAGE ───
-                mlflow.set_tags({
-                    "mlflow.source.name": "src/training/train.py",
-                    "mlflow.source.type": "LOCAL",
-                    "pipeline_stage": "Hyperparameter_Optimization" if is_nested_trial else "Model_Training",
-                    "model_status": "HPO_Trial" if is_nested_trial else "Candidate"
-                })
-
-                # ─── LOG REAL DATASET LINEAGE METADATA ───
-                try:
-                    # Profile the active training data configuration
-                    train_profile = build_mlflow_dataset_profile(
-                        radar_dataset=train_dataset, 
-                        context_name="train", 
-                        config=config
-                    )
-                    mlflow.log_input(train_profile, context="training")
-                    
-                    # Profile the active validation data configuration
-                    val_profile = build_mlflow_dataset_profile(
-                        radar_dataset=val_dataset, 
-                        context_name="val", 
-                        config=config
-                    )
-                    mlflow.log_input(val_profile, context="validation")
-                    
-                    logger.info("🎯 Successfully secured offline preprocessed dataset profiles in MLflow.")
-                except Exception as data_err:
-                    logger.warning(f"⚠️ Metadata dataset lineage logging dropped: {data_err}")
-
                 # Model Setup
                 pytorch_version = torch.__version__
                 hardware_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 
                 logger.info("Initializing model...")
                 model, device, num_parameters = create_model(
-                    model_architecture=config["model"]["architecture"],
-                    sequence_length=config["dataset"]["sequence_length"],
-                    predict_steps=config["dataset"]["predict_steps"],
-                    input_channels=config["dataset"]["input_channels"],
-                    base_channels=config["model"]["base_channels"],
-                    num_groups=config["model"]["num_groups"]
+                    model_architecture=model_architecture,
+                    sequence_length=sequence_length,
+                    predict_steps=predict_steps,
+                    input_channels=input_channels,
+                    base_channels=base_channels,
+                    num_groups=num_groups
                 )
-                mlflow.log_metric("num_parameters", num_parameters)
 
                 logger.info(f"Using device: {hardware_name}")
                 logger.info(f"Model architecture:\n{model}")
@@ -514,24 +513,37 @@ def main():
                 # 1. Clear out any residual context or allocated memory leaks from prior failed runs
                 torch.cuda.empty_cache()
                 
-                # 2. Deactivate the cuDNN benchmark tuner if your trials test variable channel/group topologies.
-                # When enabled, cuDNN benches multiple backend algorithms per batch. If memory is tight,
-                # benchmarking a heavy channel layer layout instantly triggers a status initialization crash.
+                # 2. Deactivate the cuDNN benchmark tuner if trials test with variable channel/group topologies.
                 torch.backends.cudnn.benchmark = False
                 torch.backends.cudnn.deterministic = True
 
                 # Loss + Optimizer
-                criterion = MaskedMSELoss()
+                loss_cfg = config["optimization"]
+                criterion = get_loss(
+                    loss_name=loss_cfg["loss"],
+                    **loss_cfg.get("loss_params", {})
+                )
+                loss_name = criterion.__class__.__name__
                 optimizer = torch.optim.AdamW(
                     model.parameters(),
                     lr=config["optimization"]["learning_rate"],
                     weight_decay=config["optimization"]["weight_decay"]
                 )
+                optimizer_name = optimizer.__class__.__name__
                 scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
                     optimizer, mode="min", factor=0.5, patience=3, min_lr=1e-6
                 )
+                scheduler_name = scheduler.__class__.__name__
+                sched_params = {
+                    k: v for k, v in scheduler.state_dict().items()
+                    if k not in ("best", "num_bad_epochs", "cooldown_counter", "_last_lr")
+                }
 
-                # Map complete operational parameters straight into searchable flat keys
+                logger.info(f"Loss function: {criterion}")
+                logger.info(f"Optimizer: {optimizer}")
+                logger.info(f"Scheduler: {scheduler_name} ({sched_params})")
+
+                # Metadata Parameters Logging
                 mlflow.log_params({
                     "env_hardware": hardware_name,
                     "env_framework": f"PyTorch {pytorch_version}",
@@ -540,26 +552,31 @@ def main():
                     "dataset_resolution": f"{preprocessing_metadata['resize_height']}x{preprocessing_metadata['resize_width']}",
                     "dataset_transform": preprocessing_metadata["transform"],
                     "dataset_max_clip": preprocessing_metadata["clip_value"],
-                    "dataset_sequence_length": config["dataset"]["sequence_length"],
-                    "dataset_predict_steps": config["dataset"]["predict_steps"],
+                    "dataset_sequence_length": sequence_length,
+                    "dataset_predict_steps": predict_steps,
                     "dataset_train_window": f"{config['data_split']['train_start']}->{config['data_split']['train_end']}",
                     "dataset_val_window": f"{config['data_split']['val_start']}->{config['data_split']['val_end']}",
 
-                    "model_architecture": config["model"]["architecture"],
-                    "model_base_channels": config["model"]["base_channels"],
-                    "model_num_groups": config["model"]["num_groups"],
+                    "model_architecture": model_architecture,
+                    "model_base_channels": base_channels,
+                    "model_num_groups": num_groups,
 
                     "train_epochs": config["optimization"]["epochs"],
-                    "train_optimizer": "AdamW",
-                    "train_loss_function": "MaskedMSELoss",
+                    "train_optimizer": str(optimizer_name),
+                    "train_loss_function": str(loss_name),
                     "train_base_lr": config["optimization"]["learning_rate"],
                     "train_weight_decay": config["optimization"]["weight_decay"],
                     "train_batch_size": config["optimization"]["batch_size"],
-                    "train_lr_scheduler": "ReduceLROnPlateau",
+                    "train_lr_scheduler": str(scheduler_name),
                 })
-
-                logger.info(f"Loss function: {criterion}")
-                logger.info(f"Optimizer: {optimizer}")
+                sys_cfg = config["dataset"]
+                mlflow.log_params({
+                    "env_num_workers": num_workers,
+                    "env_pin_memory": pin_memory,
+                    "env_prefetch_factor": prefetch_factor,
+                    "env_input_channels": config["dataset"]["input_channels"],
+                })
+                mlflow.log_metric("num_parameters", num_parameters)
 
                 # Training Loop
                 history = {
@@ -587,10 +604,10 @@ def main():
                 # Model configuration to save inside checkpoints
                 model_config = {
                     "architecture": config["model"]["architecture"],
-                    "sequence_length": config["dataset"]["sequence_length"],
-                    "predict_steps": config["dataset"]["predict_steps"],
-                    "base_channels": config["model"]["base_channels"],
-                    "num_groups": config["model"]["num_groups"]
+                    "sequence_length": sequence_length,
+                    "predict_steps": predict_steps,
+                    "base_channels": base_channels,
+                    "num_groups": num_groups
                 }
 
                 for epoch in range(config["optimization"]["epochs"]):
@@ -616,7 +633,7 @@ def main():
                     train_time_seconds = time.time() - train_start_time
                     total_time_seconds = time.time() - run_start_time
 
-                    # ─── STREAM CHRONOLOGICAL MATRIX LOSS CURVES EVERY EPOCH ───
+                    # Stream chronological loss curves every epoch
                     mlflow.log_metrics({
                         "train/loss": train_metrics["loss"],
                         "train/mae": train_metrics["mae"],
@@ -705,6 +722,7 @@ def main():
                         history=history,
                         optimizer=optimizer,
                         scheduler=scheduler,
+                        loss_name=loss_name,
                         peak_vram_gb=peak_gpu_gb,
                         run_id=active_run_id, 
                         experiment_id=active_experiment_id
@@ -720,27 +738,60 @@ def main():
                 mlflow.log_param("env_total_runtime_display", runtime_human_string)
 
                 # ─── CONDITIONAL MODEL REGISTRATION ───
-                # Avoid registering models if this is a short-lived HPO trial
+                # Prevent model registration for HPO trials
                 if not is_nested_trial and config["mlflow"]["register_model"]:
-                    # Fallback to the architecture token name if no explicit registry path config is defined
-                    default_model_name = f"precipitation-nowcasting-{config['model']['architecture']}"
-                    registry_name = config.get("mlflow", {}).get("registered_model_name", default_model_name)
+                    registry_name = config.get("mlflow", {}).get("registered_model_name", "precipitation-nowcaster")
                     model_desc = config.get("mlflow", {}).get("model_description", "Production candidate model.")
 
                     logger.info(f"Standalone run detected. Packaging model weights for Registry: {registry_name}")
-                    
-                    # 1. Log the model asset to the run artifacts tier natively
+    
+                    # Generate the synthetic tracing example tensor as before
+                    sample_input_example = torch.randn(
+                        1, 
+                        sequence_length, 
+                        2,  # 2 channels: frames + masks combined
+                        preprocessing_metadata["resize_height"], 
+                        preprocessing_metadata["resize_width"]
+                    ).to(device)
+
+                    # Defining the extracted signature with TensorSpec
+                    from mlflow.models import ModelSignature
+                    from mlflow.types import Schema, TensorSpec
+
+                    # Lock the schema to an explicit batch size of 1
+                    input_schema = Schema([
+                        TensorSpec(
+                            type=np.dtype("float32"),
+                            shape=(
+                                1,  # Keep it static at 1 [1.1]
+                                sequence_length,
+                                2,   
+                                preprocessing_metadata["resize_height"],
+                                preprocessing_metadata["resize_width"]
+                            ),
+                            name="radar_sequence_input"
+                        )
+                    ])
+                    model_signature = ModelSignature(inputs=input_schema)
+
+                    # Export on CPU so the saved PT2 graph is hardware-portable
+                    model_cpu = model.to("cpu")
+                    sample_input_cpu = sample_input_example.to("cpu")
+
+                    # Log the model artifact directly as a highly optimized static program
                     model_info = mlflow.pytorch.log_model(
-                        pytorch_model=model,
+                        pytorch_model=model_cpu,
                         name="model_checkpoints",
-                        serialization_format="pickle",
+                        serialization_format="pt2",
+                        input_example=sample_input_cpu,
+                        signature=model_signature,
                         registered_model_name=registry_name
                     )
                     
                     # Capture the newly created version number from the registration payload
                     registered_model_version = model_info.registered_model_version
-                    # 2. SEPARATE CLIENT PASS: INJECT TAGS DIRECTLY TO THE MODEL REGISTRY
-                    # This ensures your metadata tags are visible in the Models Tab, not just the Runs Tab
+                    # SEPARATE CLIENT PASS: Inject tags directly to the model registry
+                    # This ensures metadata tags are visible in the Models Tab, not just the Runs Tab
                     try:
                         client = mlflow.client.MlflowClient()
                         
@@ -767,6 +818,12 @@ def main():
                         client.set_model_version_tag(
                             name=registry_name,
                             version=str(registered_model_version),
+                            key="loss_function",
+                            value=loss_name
+                        )
+                        client.set_model_version_tag(
+                            name=registry_name,
+                            version=str(registered_model_version),
                             key="run_id",
                             value=active_run_id
                         )
@@ -780,7 +837,12 @@ def main():
                     mlflow.log_artifact(str(experiment_dir / "checkpoints/_best_epoch.pt"), artifact_path="model_checkpoints")
                 
                 # CALL POST-TRAINING VISUALIZATION INTERNALLY
-                logger.info("Invoking visualization engine inside tracking session context...")
+                logger.info("=" * 60)
+                logger.info("Training complete. Invoking visualization engine scripts...")
+                logger.info("=" * 60)
+
+                # Train History Plots
+                logger.info(f"Plotting training history...")
                 plot_command = [
                     sys.executable, "-m", "src.visualization.plot_train_history",
                     "--experiment-dir", str(experiment_dir)
@@ -791,7 +853,7 @@ def main():
                 except Exception as plot_err:
                     logger.error(f"Post-training plotting step failed: {plot_err}")
 
-                # ─── SELECTIVE ARTIFACT UPLOAD ───
+                # Log Training Artifacts
                 if history_path.exists(): 
                     mlflow.log_artifact(str(history_path), artifact_path="")
                 if experiment_path.exists(): 
@@ -800,9 +862,6 @@ def main():
                 # Upload only the generated PNG diagnostic curves into a dedicated 'plots' folder
                 for png_file in experiment_dir.glob("*.png"):
                     mlflow.log_artifact(str(png_file), artifact_path="plots")
-                    
-                # Flip the success marker flag to authorize hard drive cleanup
-                run_concluded_successfully = True
 
     except Exception as pipeline_error:
         logger.error(f"❌ Pipeline crashed mid-execution: {pipeline_error}")
@@ -814,7 +873,7 @@ def main():
         logger.info(f"Total time: {total_time_seconds / 60:.2f} minutes")
         logger.info("=" * 60)
 
-        # 2. FLUSH AND DETACH THE FILE LOGGER HANDLER NATIVELY
+        # Flush and detach the file logger handler natively
         # This releases the system file lock and guarantees every line is written to disk
         try:
             import logging
@@ -824,12 +883,11 @@ def main():
                     handler.close()
                     logger.removeHandler(handler)
         except Exception as logger_err:
-            print(f"⚠️ Failed to gracefully flush logger file buffers: {logger_err}")
+            print(f"⚠️ Failed to flush logger file buffers: {logger_err}")
 
-        # 3. USE LOW-LEVEL MLFLOW CLIENT TO UPLOAD THE COMPLETED TRACE LOG FILE
-        # This operates completely outside the fluent 'with' context block
+        # Use low-level MLflow client to upload the completed trace log file
         try:
-            # Locate the exact file on your disk
+            # Locate the exact file on disk
             log_file_path = Path("output/logs/train") / f"{train_name}.log"
             if log_file_path.exists():
                 client = mlflow.client.MlflowClient()
@@ -841,21 +899,6 @@ def main():
                 print(f"🎯 Complete terminal trace log securely archived in MLflow run: {active_run_id}")
         except Exception as mlflow_client_err:
             print(f"⚠️ Backend client failed to archive final text logs: {mlflow_client_err}")
-
-        # 4. AUTOMATED CLEANUP HOOK
-        if run_concluded_successfully and not is_nested_trial:
-            print("Training concluded cleanly. Initiating automated workspace cleanup...")
-            try:
-                import shutil
-                if experiment_dir.exists():
-                    shutil.rmtree(experiment_dir)
-                    print(f"🧹 Local scratchpad workspace cleanly deleted: {experiment_dir}")
-            except Exception as cleanup_err:
-                print(f"Workspace cleanup encountered a soft failure notice: {cleanup_err}")
-        elif is_nested_trial:
-            print("📌 HPO child trial concluded. Keeping folder intact for parent sweep lifecycle orchestration.")
-        else:
-            print("⚠️ Training was cut short! Keeping local scratchpad for crash analysis and state recovery.")
 
         print("Training script execution loop finalized.")
         print("=" * 60)

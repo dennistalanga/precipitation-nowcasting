@@ -22,7 +22,16 @@ model:
   num_groups: 8
 
 optimization:
+  loss: "MaskedMSELoss"
+  loss_params:
+    reduction: "mean"
   epochs: 40
   batch_size: 16
   learning_rate: 3.0e-3
   weight_decay: 0.05
+
+mlflow:
+  experiment_name: "precipitation-nowcasting"
+  register_model: true
+  registered_model_name: "precipitation-nowcaster"
+  model_description: "Baseline 2D Encoder-Decoder CNN with GroupNorm and MaskedMSELoss."
