@@ -7,12 +7,14 @@ data_split:
   test_end: "2016-11-30T23:55"
 
 parameters:
-  batch_size: 16
   prediction_plot_index: 250
   radar_coords: "data/raw/radar_coords_NW.npz"
   num_workers: 4
   pin_memory: true
   prefetch_factor: 1
+  loss: "MaskedMSELoss"
+  loss_params:
+    reduction: "mean"
 
 meteorology:
   # Spatial neighborhood bounding-box scales for Fractions Skill Score convolutions
@@ -23,3 +25,8 @@ meteorology:
     Light Rain: 0.12
     Moderate Rain: 2.5
     Heavy Rain: 10.0
+
+mlflow:
+  experiment_name: "precipitation-nowcasting"
+  registered_model_name: "precipitation-nowcaster"
+  model_run_id: "68720cbeb7fa42baaa522f0d6dcb9972"
