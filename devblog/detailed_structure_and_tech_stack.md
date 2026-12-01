@@ -14,16 +14,19 @@ precipitation-nowcasting/
 │   ├── schemas.py      # Strict runtime Pydantic response data schemas
 │   └── test_api.py     # Endpoint automated integration test execution suite
 ├── environment.yml     # Conda environment config file
-├── Dockerfile          # Multi-stage container instruction blueprint
+├── docker-compose.yml  # Orchestrates FastAPI + MLflow containers
+├── Dockerfile          # Single-stage container instruction blueprint
 ├── .dockerignore       # Context block firewall filter parameters
 ├── Makefile            # Complete pipeline automation orchestration interface
 ├── devblog/            # 📖 Technical engineering articles and design journals
+├── mlruns/             # MLflow SQLite backend store & artifact proxy vault (git-ignored)
 ├── notebooks/          # Exploration, prototyping, and evaluation
-├── output/             # Experiment artifacts (git-ignored)
-│   ├── logs/           # Local execution logs
-│   ├── models/         # Model checkpoints, experiment info, and train history
-│   ├── evaluation/     # Test predictions, computed metrics, and plots
-│   └── tuning/         # Random search results and performance graphs
+├── output/             # Ephemeral local runtime cache synced to MLflow (git-ignored)
+│   ├── logs/           # Transient execution logs
+│   ├── models/         # Temporary training checkpoints & plots
+│   ├── evaluation/     # Temporary test predictions & verification metrics
+│   ├── notebook_cache/ # Local cache for MLflow artifacts fetched in notebooks
+│   └── tuning/         # Temporary random search sweep results
 ├── README.md
 └── src/
     ├── data/           # Preprocessing, datasets, stratification
@@ -52,7 +55,8 @@ precipitation-nowcasting/
 | **Computer Vision**        | OpenCV, ImageIO, Scikit-Image | Radar image preprocessing, resizing, validation, and animated prediction visualizations 
 | **Data Loading**           | PyTorch Dataset & DataLoader  | Lazy-loading spatiotemporal radar sequences with parallel data streaming
 | **Visualization**          | Matplotlib, Seaborn, Cartopy  | Training diagnostics, prediction analysis, statistical visualizations, and geospatial plotting
-| **Experiment Tracking**    | JSON, CSV                     | Lightweight experiment metadata, metrics, configuration, and reproducibility
+| **Experiment Tracking**    | MLflow 3.11 (SQLite + Registry) | Centralized experiment lineage, metric logging, artifact HTTP proxy, and alias-based Model Registry (`@production`)
+| **Containerization**       | Docker, Docker Compose        | Multi-container orchestration decoupling the MLflow tracking server from the stateless FastAPI inference service
 | **Interactive Analysis**   | Jupyter Notebook              | Exploratory data analysis, preprocessing design, prediction inspection, and experimental prototyping
 | **Environment Management** | Conda                         | Dependency management and reproducible development environments
 | **Automation**             | Bash, Make                    | Pipeline automation for preprocessing, training, evaluation, hyperparameter search, and visualization
