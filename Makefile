@@ -44,13 +44,24 @@ api-dev:
 api-test:
 	$(PYTHON) -m deployment.test_api
 
-# Build the local container image
-docker-build:
+# --- DOCKER & DEPLOYMENT ---
+docker-build: ## Build the standalone FastAPI inference image (used for CI/CD)
 	docker build -t precipitation-nowcasting:latest .
 
-# Run the production container locally
-docker-run:
-	docker run -p 8000:8000 -v $(PWD)/output:/workspace/output precipitation-nowcasting:latest
+up: ## Start the full MLOps stack (MLflow + FastAPI) without rebuilding
+	docker compose up -d
+
+up-build: ## Build images and start the full MLOps stack in the background
+	docker compose up --build -d
+
+up-mlflow: ## Start only the MLflow Tracking Server & Model Registry (Port 5000)
+	docker compose up -d mlflow
+
+down: ## Stop and remove all running Docker Compose containers
+	docker compose down
+
+logs-api: ## Stream live stdout/stderr logs from the FastAPI inference container
+	docker compose logs -f web_api
 
 # Clear out caches and local workspaces
 clean:
