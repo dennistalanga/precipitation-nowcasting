@@ -77,17 +77,23 @@ def get_resume_directory(config, logger):
 
 def main():
     run_start_time = time.time()
-    
-    run_concluded_successfully = False
     active_run_id = None
     
     params = load_search_environment()
     config = params["config"]
     search_name = params["search_name"]
     param_map = params["param_map"]
+
+    settings = config["search_settings"]
+    total_target_runs = settings["runs"]
+    epochs = settings["epochs"]
+    model_type = settings["model"]
+    loss = settings["loss"]
+    seq_len = settings["sequence_length"]
+    pred_steps = settings["predict_steps"]
     
     # Logger Setup
-    logger = get_logger(name="random_search", log_dir="search", log_file=f"{search_name}.log")
+    logger = get_logger(name="search", log_dir=None, log_file=f"{search_name}.log")
     # Strictly prevent MLflow's root logger from intercepting and duplicating console lines
     logger.propagate = False
     
@@ -105,13 +111,6 @@ def main():
     logger.info("=" * 60)
     logger.info(f"{'Resuming' if is_resuming else 'Starting'} Hyperparameter Random Search Sweep")
     logger.info("=" * 60)
-
-    settings = config["search_settings"]
-    total_target_runs = settings["runs"]
-    epochs = settings["epochs"]
-    model_type = settings["model"]
-    seq_len = settings["sequence_length"]
-    pred_steps = settings["predict_steps"]
 
     # Initialize mlflow tracking server URI endpoint
     mlflow.set_tracking_uri("http://localhost:5000")
@@ -133,13 +132,22 @@ def main():
                 "mlflow.note.content": "### Hyperparameter Random Search Sweep Suite\nOrchestrates discrete choice distributions, tracks structural parameter boundaries, and hosts nested trial execution frames."
             })
 
+            # Environment Provenance (Programmatic System Context tracking)
+            pytorch_version = torch.__version__
+            hardware_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+            mlflow.log_params({
+                "env_hardware": hardware_name,
+                "env_framework": f"PyTorch {pytorch_version}"
+            })
+
             # ─── SECTION B: GLOBAL HPO STRATEGY & WINDOWS METADATA ───
             mlflow.log_params({
                 "hpo_strategy": "RandomSearch",
                 "hpo_cv_folds": "1 (Fixed Temporal Validation Split)",
-                "hpo_total_target_runs": int(total_target_runs),
+                "hpo_total_completed_trials": int(total_target_runs),
                 "hpo_epochs_per_trial": int(epochs),
                 "model_architecture": str(model_type),
+                "loss": str(loss),
                 "dataset_sequence_length": int(seq_len),
                 "dataset_predict_steps": int(pred_steps),
                 "dataset_processed_dir": str(config["paths"]["processed_dir"]),
@@ -167,19 +175,11 @@ def main():
                     "env_prefetch_factor": int(sys_cfg.get("prefetch_factor", 1)),
                     "env_input_channels": int(sys_cfg.get("input_channels", 2)),
                 })
-            
-            # Environment Provenance (Programmatic System Context tracking)
-            pytorch_version = torch.__version__
-            hardware_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-            mlflow.log_params({
-                "env_hardware": hardware_name,
-                "env_framework": f"PyTorch {pytorch_version}"
-            })
 
             print_configuration(config=config, logger=logger)
 
             csv_headers = ["run", "train_name"] + list(param_map.keys()) + [
-                "best_epoch", "train_loss", "train_mae", "train_rmse", "val_loss", "val_mae", "val_rmse", "trial_runtime"
+                "best_epoch", "train_loss", "train_mae", "train_rmse", "val_loss", "val_mae", "val_rmse", "trial_runtime_seconds"
             ]
 
             completed_trial_paths = []
@@ -277,9 +277,6 @@ def main():
             if plots_folder.exists():
                 mlflow.log_artifacts(str(plots_folder), artifact_path="plots")
 
-            # Flip success marker to authorize scratchpad wiping
-            run_concluded_successfully = True
-
             logger.info("=" * 60)
             logger.info("Random Search completed successfully")
             logger.info("=" * 60)
@@ -321,27 +318,6 @@ def main():
                     print(f"🎯 Complete sweep trace log safely archived in MLflow parent run: {active_run_id}")
             except Exception as mlflow_client_err:
                 print(f"⚠️ Backend client failed to archive final sweep logs: {mlflow_client_err}")
-
-        # ─── AUTOMATED CLEANUP HOOK ───
-        if run_concluded_successfully:
-            print("Hyperparameter search sweep finished cleanly. Initiating automated workspace cleanup...")
-            try:
-                import shutil
-                # 1. Loop through and delete all the temporary child trial model directories
-                print(f"🧹 Sweeping {len(completed_trial_paths)} local child trial scratchpads...")
-                for trial_path in completed_trial_paths:
-                    if trial_path.exists():
-                        shutil.rmtree(trial_path)
-                        print(f"   -> Deleted trial workspace: {trial_path.name}")
-                
-                # 2. Delete the overarching tuning parent summary folder
-                if tuning_run_dir.exists():
-                    shutil.rmtree(tuning_run_dir)
-                    print(f"🧹 Local parent search scratchpad workspace cleanly deleted: {tuning_run_dir}")
-            except Exception as cleanup_err:
-                print(f"Search workspace cleanup encountered a soft failure notice: {cleanup_err}")
-        else:
-            print("⚠️ Optimization sweep was cut short or aborted! Keeping local scratchpad folder for state recovery.")
 
         print("Random search script execution loop finalized.")
         print("=" * 60)
