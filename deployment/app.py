@@ -1,13 +1,14 @@
 import os
+import json
 import logging
-import torch
-import numpy as np
 from io import BytesIO
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, UploadFile, File
 
-from src.models.factory import get_model  
-from src.utils.config import get_latest_directory, load_training_metadata
+import torch
+import numpy as np
+import mlflow
+import mlflow.pytorch
+from fastapi import FastAPI, HTTPException, UploadFile, File
 
 from deployment.schemas import ModelMetadata, NowcastResponse
 from deployment.pipeline import transform_sequence_to_tensor
@@ -24,67 +25,53 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 @app.on_event("startup")
 def initialize_inference_environment():
-    """Locates the experiment tracking runs and dynamically sets up model weights."""
+    """Pulls the registered model graph and metadata directly from MLflow via alias."""
     global MODEL, TRAINING_METADATA, DEVICE
     
     logger.info("Initializing Live Machine Learning Inference Deployment Engine")
     
     try:
-        # Resolve target artifact registry folders (handles docker parameters vs local runs)
-        exp_dir_env = os.getenv("EXPERIMENT_DIR", "latest")
-        if exp_dir_env == "latest":
-            logger.info("Searching 'output/models' to locate the latest active experiment run...")
-            experiment_dir = get_latest_directory(
-                root_dir_path="output/models",
-                error_message="No experiment folders found inside output/models."
+        # 1. Connect to the MLflow Tracking Server
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        mlflow.set_tracking_uri(tracking_uri)
+        client = mlflow.client.MlflowClient()
+
+        # 2. Target the unified model registry alias
+        model_uri = os.getenv("MODEL_URI", "models:/precipitation-nowcaster@production")
+        logger.info(f"Fetching compiled model graph from MLflow URI: {model_uri}")
+
+        # 3. Resolve the parent Run ID from the alias or version to fetch experiment.json
+        run_id = None
+        if model_uri.startswith("models:/"):
+            target = model_uri.replace("models:/", "")
+            if "@" in target:
+                name, alias = target.split("@", 1)
+                version_info = client.get_model_version_by_alias(name=name, alias=alias)
+                run_id = version_info.run_id
+            elif "/" in target:
+                name, version = target.split("/", 1)
+                version_info = client.get_model_version(name=name, version=version)
+                run_id = version_info.run_id
+        elif model_uri.startswith("runs:/"):
+            run_id = model_uri.split("/")[1]
+
+        # 4. Load the compiled PT2 graph directly
+        MODEL = mlflow.pytorch.load_model(model_uri=model_uri, map_location=DEVICE)
+        MODEL = MODEL.to(DEVICE)
+
+        # 5. Download experiment.json from the parent run for preprocessing & metadata
+        if run_id:
+            local_meta_path = mlflow.artifacts.download_artifacts(
+                run_id=run_id,
+                artifact_path="experiment.json"
             )
+            with open(local_meta_path, "r") as f:
+                TRAINING_METADATA = json.load(f)
+            logger.info(f"Loaded preprocessing and model metadata from parent run: {run_id}")
         else:
-            experiment_dir = Path(exp_dir_env)
+            logger.warning("Could not resolve parent run_id; falling back to default metadata.")
+            TRAINING_METADATA = {}
 
-        logger.info(f"Targeting experiment artifact registry directory: {experiment_dir.name}")
-
-        # Extract configuration arrays
-        TRAINING_METADATA = load_training_metadata(experiment_dir)
-        if not TRAINING_METADATA:
-            raise FileNotFoundError(f"Could not load valid experiment tracking data from {experiment_dir}")
-
-        # Locate model checkpoints
-        checkpoint_path = experiment_dir / "checkpoints" / "_best_epoch.pt"
-        if not checkpoint_path.exists():
-            raise FileNotFoundError(f"Weight checkpoint file not found at {checkpoint_path}")
-
-        # Pull structural properties out of the nested configuration map
-        model_architecture = TRAINING_METADATA["model"]["architecture"]
-        sequence_length = TRAINING_METADATA["hyperparameters"]["sequence_length"]
-        predict_steps = TRAINING_METADATA["hyperparameters"]["predict_steps"]
-        base_channels = TRAINING_METADATA["hyperparameters"]["base_channels"]
-        input_channels = TRAINING_METADATA["hyperparameters"].get("input_channels", 2)
-        num_groups = TRAINING_METADATA["hyperparameters"].get("num_groups", 4)
-
-        logger.info(f"Assembling network architecture blueprint: {model_architecture}")
-        
-        # Initialize model architecture
-        MODEL = get_model(
-            model_name=model_architecture,
-            sequence_length=sequence_length,
-            predict_steps=predict_steps,
-            base_channels=base_channels,
-            input_channels=input_channels,
-            num_groups=num_groups
-        )
-        
-        # Bind weights to active execution processor hardware
-        checkpoint_data = torch.load(checkpoint_path, map_location=DEVICE)
-        
-        # Extract weights if wrapped in an epoch checkpoint state dictionary map
-        if isinstance(checkpoint_data, dict) and "model_state_dict" in checkpoint_data:
-            MODEL.load_state_dict(checkpoint_data["model_state_dict"])
-        else:
-            MODEL.load_state_dict(checkpoint_data)
-            
-        MODEL.to(DEVICE)
-        MODEL.eval()
-        
         num_params = sum(p.numel() for p in MODEL.parameters())
         logger.info(f"Successfully deployed network ({num_params:,} parameters) onto hardware target: {DEVICE}")
         
@@ -107,8 +94,8 @@ def get_service_metadata():
         sequence_length=hyper_cfg.get("sequence_length", 6),
         predict_steps=hyper_cfg.get("predict_steps", 6),
         input_resolution=[
-            model_cfg.get("resize_height", 256),
-            model_cfg.get("resize_width", 256)
+            prep_cfg.get("resize_height", 256),
+            prep_cfg.get("resize_width", 256)
         ],
         clip_value=prep_cfg.get("clip_value", 1500.0),
         additional_hyperparameters=hyper_cfg
@@ -127,13 +114,12 @@ async def generate_nowcast(file: UploadFile = File(...)):
         raw_sequence = np.load(BytesIO(contents))
         
         # 1. Safely extract configuration scalars from the nested metadata dictionary
-        model_cfg = TRAINING_METADATA.get("model", {})
         hyper_cfg = TRAINING_METADATA.get("hyperparameters", {})
         prep_cfg = TRAINING_METADATA.get("preprocessing", {})
 
         seq_len = hyper_cfg.get("sequence_length", 6)
-        h = model_cfg.get("resize_height", 256)
-        w = model_cfg.get("resize_width", 256)
+        h = prep_cfg.get("resize_height", 256)
+        w = prep_cfg.get("resize_width", 256)
         clip_value = prep_cfg.get("clip_value", 1500.0)
 
         # 2. Pass the explicit, required positional arguments to the tensor bridge

@@ -12,7 +12,7 @@ The application implements a modular PyTorch framework designed to stream large 
 
 ### 🚀 Core Computer Vision & Pipeline Capabilities
 - **Spatiotemporal Data Engineering:** Ingests raw, multi-day multidimensional grids and transforms them into clean, "ML-ready" sequence matrices for spatial feature extraction networks.
-- **Production MLOps & Architecture:** Enforces diskless in-memory tensor routing, multi-worker parallel I/O, single-stage Conda Docker sandboxing, and automated parameter orchestration.
+- **Production MLOps & Experiment Tracking:** Orchestrates end-to-end experiment lineage, CPU-portable `pt2` model serialization, alias-based Model Registry (`@production`), and decoupled Docker Compose microservices via MLflow.
 - **Advanced Vision Verification:** Tailors neural network validation to continuous spatial fields using pixel-level footprint density tracking, categorical threshold masks, and multi-scale selective neighborhood diagnostics.
 
 
@@ -101,17 +101,20 @@ Following the combinatorial difficulty alignment search, the pipeline locks in t
 
 ## 🏗️ System & Core Pipeline Architecture
 ```
-Historical Batch Training:
-[Processed Radar Archives] ──► [RadarDataset Indexer] ──► [PyTorch DataLoader] ──► [DL Pipeline]
-                                                                                      │
-                                                                           (Saves Checkpoint Weights)
-                                                                                      │
-Real-Time Serving Inference:                                                          ▼
-[Client Request: 6 Raw Frames (.npy)] ──► [FastAPI API Engine] ──► [pipeline.py Preprocessing Bridge]
-                                                                                      │
-                                                                           (Runs Model Forward Pass)
-                                                                                      │
-[Client Response: Structured JSON]    ◄── [Nowcast Response]   ◄── [Pydantic Validation Schema Check]
+Historical Batch Training & Evaluation:
+[Processed Radar Archives] ──► [PyTorch Pipeline] ──► [MLflow Tracking Server (SQLite + Artifact Proxy)]
+                                                                              │
+                                                              (Logs Metrics, Plots & CPU PT2 Graph)
+                                                                              │
+                                                                              ▼
+                                                                    [MLflow Model Registry]
+                                                              (precipitation-nowcaster@production)
+                                                                              |
+Real-Time Serving Inference:           (Fetches Graph & Metadata over HTTP)   |
+                                                                              ▼
+[Client Request: 6 Raw Frames (.npy)] ──► [FastAPI Microservice] ──► [pipeline.py Preprocessing]
+                                                                              │
+[Client Response: Structured JSON]    ◄── [Pydantic Response]    ◄── [PT2 Forward Pass]
 
 ```
 
@@ -119,10 +122,17 @@ Real-Time Serving Inference:                                                    
 ### 🔗 Technical Engineering Deep Dives (Development Blog)
 To maintain an optimal overview, detailed architectural breakdowns, data-centric research journals, and optimization logs have been refactored into dedicated DevBlog articles:
 - 📖 [DevBlog: Memory-Efficient Datasets & Optimization](devblog/performance_optimization.md) – *Achieving constant O(1) RAM scaling using memory-mapped arrays (`mmap_mode="r"`).*
+
 - 📖 [DevBlog: Meteorological Dataset Stratification via K-Means Clustering](devblog/dataset_stratification.md) – *Eliminating seasonal validation distribution shifts via 9D feature characterization.*
+
 - 📖 [DevBlog: Production-Grade Model Serving & Asynchronous FastAPI Containers](devblog/production_serving.md) – *Decoupling data frameworks from diskless, low-overhead in-memory stream processing.*
+
 - 📖 [DevBlog: Baseline CNN Architecture, Masked Loss, & Tuning Analytics](devblog/baseline_modeling.md) – *Deconstructing channel-stacking layers, explicit masked loss implementations, and parameter tuning correlations.*
+
 - 📖 [DevBlog: Runtime Stability & Out-of-Sample Evaluation Dynamics](devblog/runtime_stability_and_evaluation.md) – *Protecting numeric gradients inside AMP loops and architecting asynchronous, memory-safe GPU evaluation pipelines.*
+
+- 📖 [DevBlog: End-to-End MLOps with MLflow Tracking & Model Registry](devblog/mlflow_tracking_and_registry.md) – *Standardizing experiment lineage, CPU-portable `pt2` exports, and alias-driven microservice deployment.*
+
 - 📖 [DevBlog: Algorithmic Roadmap & Next-Generation Improvements](devblog/future_research_and_improvements.md) – *Architecting the shift to ConvLSTMs, physics-informed asymmetric objectives, and distributed cloud MLOps.*
 
 ---
@@ -143,26 +153,50 @@ To locate the highest-performing weight configurations, the framework runs autom
 
 ---
 
-## 📊 Deep Learning Performance Leaderboard
+## 📊 Experimental Benchmarks & Comparison Study
 
-The framework benchmarks multiple spatial and spatiotemporal architectures against a deterministic Baseline CNN, tracking operational degradation profiles over consecutive future forecasting time steps (T+5 to T+30 minutes).
+Experiments follow a sequential, controlled progression on identical stratified out-of-sample splits (T+5 to T+30 min horizons):
+1. **Stage 1 (Objective Comparison):** Isolate loss functions on the fixed `Baseline CNN` architecture to mitigate spatial blurring.
+2. **Stage 2 (Architecture Benchmark):** Train spatiotemporal architectures using the winning objective from Stage 1.
+3. **Stage 3 (Multi-Task Extension):** Extend the winning architecture with auxiliary binary exceedance segmentation heads.
 
-### 🏆 Quantitative Meteorological Performance (Out-of-Sample Test)
+> **Evaluation Protocol:** `Test MAE` and `Test RMSE` represent overall pixel-weighted averages across the full 30-minute horizon (`T+5` to `T+30 min`). Categorical and structural metrics (`SAL S`, `HSS`, `CSI`, `FSS`) are reported at the **final forecast horizon (`T+30 min` / Step 6)** at the **`Heavy Rain` (`≥ 10.0 mm/h`)** threshold (and `15×15` kernel scale for FSS), where spatial blurring and convective core decay are most critical.
 
-| Model Architecture | Test MAE | Test RMSE | Test MSE | HSS (Thresh: 0.5) | CSI (Thresh: 0.5) | FSS (Scale: 10km) |
+### Stage 1: Loss Function Analysis (`Baseline CNN`)
+
+| Loss Objective | Test MAE | Test RMSE | SAL ($S$) | HSS | CSI | FSS |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Baseline CNN (Encoder-Decoder)** | 0.2875 | 1.686 | 0.0006816 | *0.421* | *0.389* | *0.512* |
-| **U-Net (Skip Connections)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **ConvLSTM (Explicit Temporal)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **Vision Transformer (ViT)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Masked MSE *(Baseline)*** | 0.2875 | 1.687 | *1.159* | *0.067* | *0.035* | *0.589* |
+| **Masked Huber Loss** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Masked MSE + Differentiable SAL ($S$)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Learnable Multi-Loss** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
 
-> 📊 **Verification Deep Dive:** For the exact mathematical formulations of threshold diagnostics (POD, FAR, SEDS, SAL) and evaluation scripts, see the [Verification Analysis Notebook](notebooks/04_verification_analysis.ipynb).
+> 📊 **Verification Deep Dive:** For the mathematical formulations of threshold diagnostics (`POD`, `FAR`, `SEDS`, `SAL`), spatial MAE footprints, and interactive analysis, see the [Verification Analysis Notebook](notebooks/04_verification_analysis.ipynb).
+
+### Stage 2: Spatiotemporal Architecture Benchmark *(Using Winning Loss)*
+
+| Model Architecture | Parameters | Test MAE | Test RMSE | SAL ($S$) | HSS | CSI | FSS |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Baseline CNN (Encoder-Decoder)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **ConvLSTM U-Net (Bottleneck Recurrence)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **3D-Conv ViT (Skip + PixelShuffle)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Spatiotemporal GNN *(Exploratory)*** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+
+### Stage 3: Multi-Task Regression & Exceedance Segmentation *(Winning Architecture)*
+
+| Model Variant | Test MAE | Test RMSE | Heavy Rain CSI | Extreme Rain CSI | FSS |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Single-Task Regression *(Stage 2 Winner)*** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **Multi-Task (Regression + Exceedance Heads)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+
+
 
 ---
 
 ## 🛠️ Project Structure & Tech Stack
 
 ```text
+precipitation-nowcasting/
 ├── configs/            # YAML configuration files for pipeline reproducibility
 ├── data/               # Local dataset files (MeteoNet raw .npz and processed .npy)
 ├── deployment/         # 🚀 Production FastAPI Serving Infrastructure Layer
@@ -170,12 +204,16 @@ The framework benchmarks multiple spatial and spatiotemporal architectures again
 │   ├── pipeline.py     # Live multi-channel matrix preprocessing & mask generation
 │   └── schemas.py      # Strict runtime Pydantic validation contracts
 ├── devblog/            # 📖 Technical engineering articles and design journals
+├── mlruns/             # Local MLflow SQLite backend store & artifact proxy vault (git-ignored)
 ├── notebooks/          # Exploratory analysis, data diagnostics, and prototyping
-├── output/             # Model Checkpoints, test predictions, metrics, metadata, and plots
-└── src/                # Modular application source (data, models, training, tuning)
+├── output/             # Temporary local runtime cache & logs synced to MLflow (git-ignored)
+├── src/                # Modular application source (data, models, training, tuning)
+└── docker-compose.yml  # Multi-container orchestration (MLflow Server + FastAPI Inference)
 ```
-- **Deep Learning / Core:** Python 3.11, PyTorch (AMP, DataLoaders), NumPy, Pandas, Scikit-Learn
-- **Serving / Devops:** FastAPI, Uvicorn, Pydantic, Docker, Make/Bash
+- **Deep Learning / Core:** Python 3.11, PyTorch 2.4 (`torch.export` PT2, AMP, DataLoaders), NumPy, Pandas, Scikit-Learn
+- **MLOps / Tracking:** MLflow 3.11 (Tracking Server, Model Registry with Aliases, Artifact HTTP Proxy)
+- **Serving / DevOps:** FastAPI, Uvicorn, Pydantic, Docker, Docker Compose, Make/Bash
+
 
 ---
 
@@ -205,16 +243,19 @@ adjustments straight from the command line without modifying the primary YAML co
 files on disk.
 
 
-### 3. Standalone Production Serving
-**Local Dev Mode:**
+### 3. Multi-Container MLOps & Production Serving
+**Docker Compose Stack (Recommended):**
 ```bash
-make api-dev         # Boots hot-reloading FastAPI server on Port 8000
+make up-mlflow         # Start MLflow Tracking Server & Model Registry (Port 5000)
+make up-build          # Build images and launch both MLflow and FastAPI Service (first run / dependency changes)
+make up                # Start the full stack immediately without rebuilding
+make api-test          # Run automated integration test suite against live endpoints
+make down              # Stop and remove running containers
 ```
-**Production Docker Container:**
+**Local Dev & Workspace Cleanup:**
 ```bash
-make docker-build    # Compile single-stage conda runtime container blueprint
-make docker-run      # Launch server container with local weight storage volume mapping
-make api-test        # Run automated integration test suite against live streaming inputs
+make api-dev           # Boots hot-reloading FastAPI server on Port 8000
+make clean             # Wipe local __pycache__ and ephemeral output/ caches synced to MLflow
 ```
 
 ## 📓 Research & Development Notebooks

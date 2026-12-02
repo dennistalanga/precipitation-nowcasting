@@ -106,7 +106,7 @@ def main():
     processed_dir.mkdir(parents=True, exist_ok=True)
 
     # Logger Setup
-    logger = get_logger(name="preprocess", log_dir="preprocess", log_file=f"{preprocess_name}.log")
+    logger = get_logger(name="preprocess", log_dir=None, log_file=f"{preprocess_name}.log")
     logger.info("=" * 60)
     logger.info("Preprocessing started via Infrastructure Config Workflow")
     logger.info("=" * 60)

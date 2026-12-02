@@ -41,9 +41,9 @@ Incoming request streams and outgoing matrix outputs are wrapped in strict seria
 To maximize throughput, binary client `.npy` payload arrays are parsed directly as byte streams straight out of the network memory buffer, entirely bypassing local disk storage. 
 The live transformation bridge ingests a raw continuous 3D sequence array `[Sequence, H, W]`, processes each incoming frame independently using established physical-clipping and log-normalization rules, builds automated binary validity masks, and maps the layers into the identical channel footprint `[1, Sequence, Channels=2, H, W]` expected by the PyTorch model.
 
-### 3. Dynamic Model Factory Booting (`deployment/app.py`)
-Hardcoding neural network architectures into a serving server is an anti-pattern that breaks backward compatibility. 
-On server initialization (`@app.on_event("startup")`), the service layer reads the configuration payload inside `experiment.json` from the active run directory. The script dynamically reconstructs the required neural network layers via the model factory, binds the trained weights state dictionary natively, and exposes an asynchronous inference endpoint.
+### 3. Registry-Driven `pt2` Graph Loading (`deployment/app.py`)
+Hardcoding neural network architectures or local file paths into a serving container breaks portability across environments. 
+On server initialization (`@app.on_event("startup")`), the service connects to the MLflow Tracking Server (`MLFLOW_TRACKING_URI`) and resolves the active production alias (`models:/precipitation-nowcaster@production`). Rather than reconstructing layers manually via the model factory, it loads a self-contained, CPU-exported PyTorch 2 (`pt2`) graph directly via `mlflow.pytorch.load_model()` and fetches `experiment.json` from the parent training run to configure preprocessing bounds dynamically.
 
 ---
 
@@ -57,5 +57,7 @@ The production-grade `Dockerfile` utilizes a high-performance single-stage envir
 *   **Defensive Footprint Reduction:** System package lists are pruned immediately during the OpenCV library configuration (`rm -rf /var/lib/apt/lists/*`), and the Conda layer executes full cache purges (`conda clean -afy`) in the same execution block to keep the container runtime footprint minimal.
 
 
-### Storage Volume Attachment Hooks
-To keep the container image completely agnostic of specific model weights, the checkpoint engine accesses models through storage volume mappings (`-v` / volume mounts). This cleanly separates immutable container logic from volatile model artifacts, allowing you to swap active experiment weights on the host machine instantly without rebuilding the core container block.
+### Stateless Microservice Decoupling (HTTP Registry Bridge)
+To keep the API container completely stateless and cloud-portable, `web_api` does not mount any local model or `mlruns` storage volumes. Instead, `docker-compose.yml` orchestrates `mlflow` and `web_api` as isolated services over an internal Docker network:
+* **Zero-Code Model Promotions:** Reassigning the `@production` alias in the MLflow Model Registry promotes a new architecture (e.g., upgrading from Baseline CNN to U-Net) without modifying `docker-compose.yml` or rebuilding the API container.
+* **Hardware Portability:** Because candidate models are exported on CPU during serialization (`pt2`), the serving container runs natively on standard CPU infrastructure without requiring NVIDIA runtime dependencies.

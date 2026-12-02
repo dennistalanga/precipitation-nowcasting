@@ -1,72 +1,42 @@
-# 📖 DevBlog: Algorithmic Roadmap & Next-Generation Improvements
+# 📖 DevBlog: Research & Engineering Roadmap
 
 **Author:** Dennis Bob Talanga  
-**Category:** Research & Development Roadmap  
+**Category:** Future Work & Development Roadmap  
 **Context:** Project *Precipitation Radar Nowcasting using Deep Learning*
 
 ---
 
-## 🧠 1. Spatiotemporal & Deep Learning Architecture Roadmap
+## 🎯 Overview
 
-While the Baseline CNN establishes a clean spatial reference point, it lacks an explicit temporal memory state. The next modeling iterations are systematically mapped to transition from simple channel-stacking to explicit spatiotemporal networks:
-
-*   **ConvLSTM (Explicit Temporal Memory):** Integrating recurrent convolutional layers to process sequences step-by-step. By replacing standard LSTM vector flattening with 2D spatial convolutions inside the hidden state transitions, the network will natively track fluid motion dynamics, storm velocity vectors, and atmospheric momentum.
-*   **3D-CNNs (Joint Spatiotemporal Convolutions):** Deploying three-dimensional convolutional kernels across the `[Time, Height, Width]` axes simultaneously. This permits the automated extraction of joint spatial structures and temporal flux features in a single forward pass.
-*   **U-Net-Style Skip Connections:** Restructuring deep autoencoders to pass high-frequency feature maps from early encoder layers directly to matching decoder blocks via channel concatenation to improve fine-scale spatial reconstruction and prevent the blurring of intense convective cores.
-*   **Attention & Vision Transformer Architectures (ViTs):** Implementing spatiotemporal self-attention blocks to capture long-range geographic and temporal dependencies, allowing the network to model large-scale structural weather connections across long ranges.
-*   **Advection-Guided Architectures:** Incorporating explicit physical motion hints into the model architecture by leveraging optical-flow information computed from consecutive input grids.
-*   **Physics-Informed Constraints:** Injecting domain-specific geometric boundaries, such as enforcing strict precipitation-mass conservation laws across the forecast timeline.
+With the core data pipeline, MLflow experiment tracking, and containerized FastAPI serving infrastructure established, future development focuses on three concrete milestones: **mitigating spatial blurring via physics-inspired loss functions**, **benchmarking spatiotemporal architectures**, and **hardening the production stack for cloud deployment**.
 
 ---
 
-## ⚡ 2. Loss Functions, Evaluation, & Verification
+## ⚡ 1. Loss Functions & Multi-Task Learning
 
-Optimizing a standard symmetric pixel-wise Mean Squared Error (MSE) loss forces models to output a conservative, blurry spatial average when future storm positions are highly uncertain. To push boundaries, future research will explore alternative optimization objectives and verification steps:
+Optimizing standard pixel-wise Mean Squared Error (MSE) encourages conservative, blurry forecasts when future storm positions are uncertain. Before scaling up model complexity, the next experiments systematically evaluate objective functions on the Baseline CNN:
 
-*   **Asymmetric Scaling Objectives:** Implementing custom penalty functions (e.g., custom asymmetric Huber or Quantile losses) that punish the underprediction of heavy convective rainfall significantly harder than overprediction, matching real-world risk management priorities.
-*   **Perceptual & Structural Losses:** Utilizing structural similarity indicators (SSIM) or adversarial loss metrics to heavily penalize spatial blurring, enforcing high-frequency structural sharpness across long-range forecast horizons.
-*   **Expanded Meteorological Verification Metrics:** Integrating deeper operational weather diagnostics to further evaluate structural field accuracy.
-*   **Power Spectral Density Analysis:** Introducing frequency-domain validation tools to measure high-frequency structural fidelity and ensure the model generates realistic textures instead of smooth matrices.
-*   **Additional Baselines:** Developing secondary analytical reference markers by implementing baseline workflows for pure persistence models and classical optical-flow advection algorithms.
-
----
-
-## 📊 3. Data Engineering, Validation, & Feature Customization
-
-To build a mathematically reliable benchmark and provide neural layers with immediate physical cues rather than forcing them to isolate complex dynamics purely from raw inputs, the data framework will expand into targeted feature generation and splitting strategies:
-
-*   **Extra Input Channels for Spatial Gradients:** Injecting pre-computed Sobel or Laplacian gradient maps as dedicated tensor channels to explicitly highlight advancing cold fronts and convective storm boundaries.
-*   **Pixel-Wise Temporal Differencing Channels (Δ t):** Passing immediate frame-to-frame intensity variations directly into the input block to supply the network with explicit cell-growth and decay signals.
-*   **Mask Boundary Distance Transforms:** Applying Euclidean distance transforms to the binary validity masks to explicitly inform spatial kernels of their proximity to missing data or hardware dropout edges.
-*   **Normalized Coordinate Grids:** Stacking static latitude and longitude coordinate grids as input channels to induce explicit spatial and geographic awareness across the convolutional layers.
-*   **Expanded Dataset Split Strategies:** Providing support for alternative cross-validation partition bounds across the timeline.
-*   **Blocked or Grouped Cross-Validation:** Setting up advanced validation splits with explicit temporal buffers to completely prevent lookahead contamination or leakage between adjacent radar chunks.
-*   **Automated Meteorological-Regime Balancing:** Refining cluster-driven stratification techniques to enforce uniform representation of rare convective weather anomalies across all training windows.
-*   **Robust Artifact and Clutter Filtering:** Building automated preprocessing layers to isolate and scrub ground clutter, anomalous propagation echoes, and hardware artifacts out of raw radar scans.
-*   **Additional Regions and Radar Products:** Expanding the pipeline ingestion engine to process diverse multi-channel radar parameters across varying geographical territories.
+*   **Huber Loss:** Reducing sensitivity to extreme convective outliers while preserving sharp gradients across light-to-moderate rain fields.
+*   **Differentiable Structure Loss (SAL Approximation):** Implementing a smooth, sigmoid-based approximation of the meteorological **Structure ($S$)** component from the SAL metric to directly penalize spatial over-smoothing and preserve convective cell geometry.
+*   **Learnable Multi-Loss Weighting:** Combining pixel-wise regression accuracy with structural fidelity using homoscedastic uncertainty weighting so the network dynamically balances loss magnitudes during training.
+*   **Multi-Task Architecture Heads:** Extending the decoder with a primary continuous regression head alongside 2–3 auxiliary binary segmentation heads targeting moderate, heavy, and extreme precipitation exceedance thresholds.
 
 ---
 
-## ☁️ 4. Enterprise MLOps, Automated Infrastructure, & Dashboards
+## 🧠 2. Spatiotemporal Architectures
 
-To bridge the gap between a local laboratory environment and cloud-native, production-ready enterprise services, the infrastructure layer will transition to managed orchestration frameworks:
+To move beyond simple channel-stacking, two primary architectures (and one exploratory graph formulation) will be benchmarked against the Baseline CNN on identical stratified splits:
 
-*   **Distributed Multi-GPU Orchestration:** Scaling PyTorch loops using Distributed Data Parallel (DDP) to accelerate model processing times over massive multi-year meteorological timelines.
-*   **Continuous Runtime Recovery Engines:** Building native support into training hooks to gracefully handle resume parameters for interrupted training runs and halted hyperparameter search sweeps.
-*   **Atomic Checkpointing:** Implementing defensive file-system writing strategies to guarantee that unexpected machine power-offs or timeouts never corrupt existing active save-state weights on disk.
-*   **Continuous Random-Search Distributions:** Upgrading hyperparameter optimization scripts to sample parameters from continuous probability distributions rather than strict, hardcoded discrete spaces.
-*   **Database-Backed Experiment Registries:** Transitioning from lightweight local JSON/CSV logs to a fully hosted, centralized tracking server (like an active SQL database backend or managed MLflow/Weights & Biases instances) to manage hyperparameters, artifacts, and cross-team models natively.
-*   **ONNX Deployment Acceleration:** Compiling trained PyTorch models into localized Open Neural Network Exchange (ONNX) runtimes to deliver lightweight, ultra-low latency inference microservices inside production clusters.
-*   **Interactive Web-Based Prediction Dashboards:** Building responsive front-end visualization utilities (e.g., using Streamlit) that query the running FastAPI Docker microservice over network ports to render animated, geospatially projected nowcasting predictions on the fly.
-*   **Automated Testing Infrastructure:** Implementing complete unit and integration verification testing suites via `pytest` to isolate pipeline failures.
-*   **CI/CD Git Workflows:** Integrating automated continuous integration pipelines to execute testing, linting, and environment building routines on every code check-in.
+*   **ConvLSTM U-Net (Bottleneck Recurrence):** Combining spatial U-Net skip connections—to preserve high-frequency storm boundaries—with recurrent ConvLSTM layers at the bottleneck to explicitly model temporal advection and storm motion.
+*   **3D-Conv Vision Transformer (ViT):** Embedding spatiotemporal radar patches via 3D convolutions, modeling long-range atmospheric dependencies with self-attention, and reconstructing high-resolution forecasts using skip connections and **PixelShuffle** upsampling to avoid checkerboard artifacts.
+*   **Spatiotemporal Graph Neural Network *(Exploratory)*:** Representing active radar cells or regional grid nodes as a dynamic graph to model non-local storm propagation and cell splitting/merging.
 
 ---
 
-## 🧼 5. Code Quality, Typings, & Maintainability
+## ☁️ 3. Production Hardening, Testing & Cloud Deployment
 
-To scale the repository cleanly into a collaborative corporate ecosystem, development workflows will incorporate automated static analysis firewalls:
+To bridge local container orchestration with production cloud workflows:
 
-*   **Comprehensive Python Type Hints:** Standardizing type hints across all function signatures to maximize IDE autocomplete, self-documentation, and self-reflection.
-*   **Static Type Checking Integration:** Integrating `mypy` directly into development checks to isolate and catch data type mismatches prior to process execution.
-*   **Automated Formatting and Linting Pipelines:** Deploying pre-commit hooks and command targets utilizing modern, high-velocity tools (such as `ruff`, `black`, or `flake8`) to guarantee absolute syntax consistency across the entire codebase.
+*   **Automated Testing & CI/CD:** Implementing a `pytest` suite covering tensor shapes, dataset temporal continuity checks, and API schemas, automated via **GitHub Actions** (linting with `ruff` and running `make docker-build` on pull requests).
+*   **ONNX Runtime Acceleration:** Exporting the top-performing model to **ONNX** (`onnxruntime`) to benchmark CPU inference latency gains over standard PyTorch graphs inside the FastAPI container.
+*   **Cloud Migration (AWS):** Transitioning the local MLflow + Docker stack to cloud primitives—storing processed `.npy` radar archives on **AWS S3**, executing GPU training runs on **EC2** logged remotely to MLflow, and hosting the stateless FastAPI inference microservice.

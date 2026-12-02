@@ -2,6 +2,7 @@
 data/raw/
 data/processed/
 data/difficulty/
+mlruns/
 output/
 
 # Exclude documentation assets
@@ -21,3 +22,6 @@ venv/
 .idea/
 *.md
 .DS_Store
+
+# Exclude local todo lists
+todo.txt

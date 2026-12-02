@@ -3,6 +3,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 import yaml
+import mlflow
+import mlflow.client
 
 
 def load_preprocessing_metadata(processed_dir):
@@ -175,6 +177,10 @@ def load_search_environment():
 
 
 def load_evaluation_environment():
+    """
+    Parses configuration files, connects to the server gateway, and downloads 
+    the original training-stage parameter metrics directly from your MLflow run data lineage.
+    """
     parser = argparse.ArgumentParser(description="Evaluate Trained Radar Nowcasting Models")
     parser.add_argument("--config", type=str, required=True, help="Path to evaluation YAML config")
     parser.add_argument("--opts", nargs="*", default=[], help="Dynamic field.key=value overrides")
@@ -184,34 +190,88 @@ def load_evaluation_environment():
         config = yaml.safe_load(f)
     config = apply_dynamic_overrides(config, args.opts)
 
-    experiment_dir_str = config.get("paths", {}).get("experiment_dir", "latest")
-    if not experiment_dir_str or experiment_dir_str == "latest":
-        experiment_dir = get_latest_directory(
-            root_dir_path="output/models",
-            error_message="No experiment folders found inside output/models."
-        )
-    else:
-        experiment_dir = Path(experiment_dir_str)
-    
-    preprocessing_metadata = load_preprocessing_metadata(config.get("paths", {}).get("processed_dir"))
-    training_metadata = load_training_metadata(experiment_dir)
+    use_local_model = config.get("mlflow", {}).get("use_local_model", False)
 
-    test_name = config.get("test_name")
-    if not test_name:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        model_architecture = training_metadata["model"]["architecture"]
-        sequence_length = training_metadata["hyperparameters"]["sequence_length"]
-        predict_steps = training_metadata["hyperparameters"]["predict_steps"]
-        test_name = f"{timestamp}_{model_architecture}_seq{sequence_length}_pred{predict_steps}_test"
-    
-    runtime_params = {
-        "test_name": test_name,
-        "experiment_dir": experiment_dir,
-        "preprocessing_metadata": preprocessing_metadata,
-        "training_metadata": training_metadata,
-        "config": config,
-    }
-    return runtime_params
+    if use_local_model:
+        experiment_dir_str = config.get("paths", {}).get("experiment_dir", "latest")
+        if not experiment_dir_str or experiment_dir_str == "latest":
+            experiment_dir = get_latest_directory(
+                root_dir_path="output/models",
+                error_message="No experiment folders found inside output/models."
+            )
+        else:
+            experiment_dir = Path(experiment_dir_str)
+            
+        preprocessing_metadata = load_preprocessing_metadata(config.get("paths", {}).get("processed_dir"))
+        training_metadata = load_training_metadata(experiment_dir)
+
+        test_name = config.get("test_name")
+        if not test_name:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            model_architecture = training_metadata["model"]["architecture"]
+            sequence_length = training_metadata["hyperparameters"]["sequence_length"]
+            predict_steps = training_metadata["hyperparameters"]["predict_steps"]
+            test_name = f"{timestamp}_{model_architecture}_seq{sequence_length}_pred{predict_steps}_test"
+        
+        runtime_params = {
+            "test_name": test_name,
+            "experiment_dir": experiment_dir,
+            "preprocessing_metadata": preprocessing_metadata,
+            "training_metadata": training_metadata,
+            "config": config,
+        }
+        return runtime_params
+    else:
+        # Extract target run identifier
+        run_id = config.get("mlflow", {}).get("model_run_id", None)
+        if not run_id:
+            raise ValueError("Critical Evaluation Error: You must supply a valid 'model_run_id' in your config or overrides!")
+
+        # Initialize client Interface ANand fetch run payload
+        mlflow.set_tracking_uri("http://localhost:5000")
+        client = mlflow.client.MlflowClient()
+
+        print(f"📡 Querying MLflow tracking server data registries for Run: {run_id}")
+        run_info = client.get_run(run_id)
+        run_params = run_info.data.params
+
+        # Re-build original training metadata from mlflow
+        training_metadata = {
+            "model": {
+                "architecture": run_params.get("model_architecture", "baseline_cnn")
+            },
+            "hyperparameters": {
+                "sequence_length": int(run_params.get("dataset_sequence_length", 6)),
+                "predict_steps": int(run_params.get("dataset_predict_steps", 6)),
+                "base_channels": int(run_params.get("model_base_channels", 24)),
+                "num_groups": int(run_params.get("model_num_groups", 8))
+            }
+        }
+
+        # Grab the processed array directory used during training
+        processed_dir = run_params.get("dataset_processed_dir", config.get("paths", {}).get("processed_dir"))
+        preprocessing_metadata = load_preprocessing_metadata(processed_dir)
+
+        # Determine dynamic test sequence name tokens
+        test_name = config.get("test_name")
+        if not test_name:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            model_arch = training_metadata["model"]["architecture"]
+            seq_len = training_metadata["hyperparameters"]["sequence_length"]
+            pred_steps = training_metadata["hyperparameters"]["predict_steps"]
+            test_name = f"{timestamp}_{model_arch}_seq{seq_len}_pred{pred_steps}_test"
+        
+        # Inject the run ID back into the active runtime config map
+        config["runtime"] = {"mlflow_run_id": run_id}
+        
+        runtime_params = {
+            "test_name": test_name,
+            "mlflow_run_id": run_id,
+            "preprocessing_metadata": preprocessing_metadata,
+            "training_metadata": training_metadata,
+            "config": config,
+        }
+        return runtime_params
 
 
 def load_plotting_environment():

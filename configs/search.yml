@@ -9,6 +9,9 @@ data_split:
 
 search_settings:
   model: "baseline_cnn"
+  loss: "MaskedMSELoss"
+  loss_params:
+    reduction: "mean"
   runs: 15
   epochs: 20
   sequence_length: 6
@@ -33,3 +36,6 @@ system:
   prefetch_factor: 1
   input_channels: 2   # keep at 2: (frames, masks) for masking missing pixel values
   num_groups: 4
+
+mlflow:
+  experiment_name: "precipitation-nowcasting"

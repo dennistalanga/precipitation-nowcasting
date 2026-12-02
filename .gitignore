@@ -4,9 +4,11 @@
 data/raw
 data/processed
 data/difficulty
+mlruns/
 output/
 .env
 .venv/
 venv/
 .vscode/
 .idea/
+todo.txt
